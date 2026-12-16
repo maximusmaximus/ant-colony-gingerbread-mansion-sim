@@ -1,6 +1,9 @@
 # Ant Colony Gingerbread Mansion Simulation
 
-Live Demo (GitHub Pages): **https://maximusmaximus.github.io/ant-colony-gingerbread-mansion-sim/**
+- **Live Demo (GitHub Pages)**: https://maximusmaximus.github.io/ant-colony-gingerbread-mansion-sim/
+- **Live Full-Stack Demo (Cloudflare Workers + Vectorize + Durable Objects)**: https://ant-colony-gingerbread-mansion-sim.maxinfeld-artshow.workers.dev/
+
+Both URLs automatically connect to the live Cloudflare Worker for shared multi-user WebSocket presence (`SimRoom` Durable Object), cross-viewer candy drops, and live 64-dim cosine Cloudflare Vectorize upserts (`ant-colony-states`). Append `?worker=local` to run purely offline in browser memory.
 
 A high-resolution, interactive 3D web simulation of four distinct ant species colonies living inside a **1 ft × 1 ft four-sided glass cutaway dirt terrarium**, climbing out into a detailed **multi-room Victorian gingerbread mansion** (up to a 1 ft cube), mixing across rooms, and progressively devouring candies, frosting, and gingerbread walls.
 
