@@ -1,0 +1,42 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ant-colony-gingerbread-mansion-sim",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-15",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS"
+  },
+  "vectorize": [
+    {
+      "binding": "VECTORIZE",
+      "index_name": "ant-colony-states"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "SIM_ROOM",
+        "class_name": "SimRoom"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["SimRoom"]
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "ASSETS_BUCKET",
+      "bucket_name": "ant-colony-mansion-assets"
+    }
+  ]
+}
