@@ -1,0 +1,17 @@
+{
+  "name": "ant-colony-gingerbread-mansion-sim",
+  "version": "0.1.0",
+  "description": "Sophisticated 4-species ant colony 3D simulation devouring a gingerbread mansion. Specs and prototype for Antigravity / Gemini 4 Neon.",
+  "private": true,
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  }
+}
