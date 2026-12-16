@@ -3,6 +3,8 @@ import { QualityTier } from '../config/worldConfig';
 import { AntAgent, ColonyMetrics, EnvironmentState } from '../sim/antColonySim';
 import { VectorMemoryStats } from '../sim/vectorMemory';
 import { SyncStatus } from '../net/syncClient';
+import { CollapseStage } from '../world/gingerbreadMansion';
+import { WebXRState } from './webxrSupport';
 
 export interface UIStateSnapshot {
   fps: number;
@@ -21,6 +23,8 @@ export interface UIStateSnapshot {
   kioskActive: boolean;
   followAnt: boolean;
   mansionIntegrity: number;
+  collapseStage: CollapseStage;
+  xrState: WebXRState;
   activeEdibles: number;
   totalEdibles: number;
   colonies: ColonyMetrics[];
@@ -45,6 +49,8 @@ export interface UIActions {
   onToggleHighContrast(): void;
   onEnterKiosk(): void;
   onDropTreat(): void;
+  onTriggerCollapse(): void;
+  onToggleWebXR(): void;
   onFocusColony(speciesId: number): void;
   onResetView(): void;
   onRebuildMansion(): void;
@@ -96,6 +102,7 @@ export class OverlayUI {
   private speedButtons = new Map<number, HTMLButtonElement>();
   private qualityButtons = new Map<QualityTier, HTMLButtonElement>();
   private toggleButtons = new Map<string, { btn: HTMLButtonElement; badge: HTMLElement }>();
+  private xrActionBtn!: HTMLButtonElement;
 
   // Persistent Per-Ant Inspector elements
   private inspDot!: HTMLElement;
@@ -225,6 +232,8 @@ export class OverlayUI {
               <div class="pill-row" id="action-pills">
                 <button type="button" class="pill-btn" data-act="kiosk">Cinematic Kiosk (K)</button>
                 <button type="button" class="pill-btn" data-act="drop">Drop Candy Treat (T)</button>
+                <button type="button" class="pill-btn" data-act="collapse">Trigger Collapse</button>
+                <button type="button" class="pill-btn" data-act="webxr" id="webxr-action-btn">WebXR</button>
                 <button type="button" class="pill-btn" data-act="reset-view">Reset Camera (0)</button>
                 <button type="button" class="pill-btn" data-act="rebuild">Rebuild Mansion</button>
                 <button type="button" class="pill-btn" data-act="glb">Export .GLB</button>
@@ -272,6 +281,7 @@ export class OverlayUI {
     this.integrityFill = this.modal.querySelector('#mansion-integrity-fill')!;
     this.envSummary = this.modal.querySelector('#env-summary')!;
     this.vectorKvContainer = this.modal.querySelector('#vector-kv')!;
+    this.xrActionBtn = this.modal.querySelector('#webxr-action-btn')!;
 
     this.buildStaticControlElements();
     this.bindStaticEvents();
@@ -394,6 +404,12 @@ export class OverlayUI {
         this.actions.onEnterKiosk();
       } else if (act === 'drop') {
         this.actions.onDropTreat();
+      } else if (act === 'collapse') {
+        this.setModalOpen(false);
+        this.actions.onTriggerCollapse();
+      } else if (act === 'webxr') {
+        this.setModalOpen(false);
+        this.actions.onToggleWebXR();
       } else if (act === 'reset-view') {
         this.setModalOpen(false);
         this.actions.onResetView();
@@ -494,9 +510,20 @@ export class OverlayUI {
     if (!this.modalOpen) return;
 
     const pct = (snap.mansionIntegrity * 100).toFixed(1);
-    this.integrityText.textContent = `Mansion Integrity: ${pct}% (${snap.activeEdibles}/${snap.totalEdibles} candies & panels)`;
+    const stageLabels: Record<CollapseStage, string> = {
+      intact: 'Intact',
+      sagging: 'Sagging',
+      turret_fallen: 'Turret Fallen',
+      collapsed: 'Roof Collapsed',
+    };
+    this.integrityText.textContent = `Mansion: ${pct}% · ${stageLabels[snap.collapseStage]} (${snap.activeEdibles}/${snap.totalEdibles})`;
     this.integrityFill.style.width = `${Math.max(0, Math.min(100, snap.mansionIntegrity * 100))}%`;
     this.envSummary.textContent = `${snap.env.temperatureC.toFixed(1)}°C · ${Math.round(snap.env.humidityPct)}% RH · ${Math.round(snap.fps)} FPS`;
+
+    this.xrActionBtn.textContent = snap.xrState.label;
+    this.xrActionBtn.disabled = !snap.xrState.supportedMode && !snap.xrState.active;
+    this.xrActionBtn.style.opacity = this.xrActionBtn.disabled ? '0.45' : '1';
+    this.xrActionBtn.classList.toggle('active', snap.xrState.active);
 
     // Update colony cards in-place
     for (let i = 0; i < snap.colonies.length; i++) {

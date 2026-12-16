@@ -22,14 +22,15 @@ A high-resolution, interactive 3D web simulation of four distinct ant species co
 
 - **Articulated InstancedMesh Rendering**: Hundreds to 2,000 ants rendered in 3 draw calls with sculpted multi-segment bodies, animated tripod-gait scurrying legs, and color-matched carried crumbs clamped in their mandibles.
 - **Hybrid Ant Brain**: 10-state FSM + Braitenberg dual-antenna pheromone sensors + **64-dim cosine-similarity Vectorize memory** partitioned per colony namespace, with evolutionary trail/vector weight reinforcement and Queen brood hatching.
-- **Progressive Destruction & Crumb Physics**: 120+ individually tracked candies, icicles, interior treats, and structural panels erode and shrink as ants chew, emitting bouncing 3D physics crumbs.
+- **Progressive Destruction, Structural Collapse & Crumb Physics**: 188 individually tracked candies, icicles, interior treats, and structural panels erode and shrink as ants chew, emitting bouncing 3D physics crumbs. As structural walls weaken, the roof progressively sags, the octagonal turret spire snaps and tumbles onto the terrace, and the gable roof caves in with debris bursts (also testable on demand via **Trigger Collapse**).
 - **Shader Pheromone Heatmap**: Real-time multi-channel diffusing & evaporating pheromone grid rendered via custom GLSL additive glow overlay.
 
-### Minimalist UI, Kiosk Mode & Tools
+### Minimalist UI, Kiosk Mode, WebXR & Tools
 - **Zero-Text Default View**: Only a single floating translucent **`i`** icon is visible by default.
 - **Click-to-Inspect Any Ant**: Click any ant to inspect its caste, FSM state, energy, carrying item, live Braitenberg L/C/R sensor bars, Vectorize retrieval hits, 3D antenna sensor rays, Vector retrieval tether line, and toggle **Follow Ant** camera lock.
 - **5-Minute Idle → Cinematic Kiosk Tour**: Smooth Catmull-Rom spline tour gliding past all four cutaway faces, mansion interior, and roof spire; exits instantly on any user input.
-- **Controls & Exports (inside `i` modal)**: Speed (`Pause` – `20×`), Quality Tier (`Auto` / `Mobile` / `Balanced` / `Ultra`), Interior X-Ray Cutaway (`X`), Pheromone Heatmap (`P`), Live Metrics HUD (`M`), Day/Night Cycle (`N`), Procedural Spatial Audio (`A`), Drop Candy Treat (`T` or `Shift+Click`), Rebuild Mansion, Export `.GLB`, Export Vectorize `.JSON`, and Screenshot `.PNG`.
+- **WebXR 1:1 Tabletop AR/VR Mode**: On WebXR-capable headsets and devices, enter immersive AR passthrough or VR directly from the `i` modal to view the entire 1 ft × 1 ft diorama scaled to true physical 1:1 tabletop dimensions (`1 in = 0.0254 m`).
+- **Controls & Exports (inside `i` modal)**: Speed (`Pause` – `20×`), Quality Tier (`Auto` / `Mobile` / `Balanced` / `Ultra`), Interior X-Ray Cutaway (`X`), Pheromone Heatmap (`P`), Live Metrics HUD (`M`), Day/Night Cycle (`N`), Procedural Spatial Audio (`A`), Drop Candy Treat (`T` or `Shift+Click`), Trigger Collapse, WebXR AR/VR, Rebuild Mansion, Export `.GLB`, Export Vectorize `.JSON`, and Screenshot `.PNG`.
 
 ## Local Development
 

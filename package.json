@@ -1,13 +1,17 @@
 {
   "name": "ant-colony-gingerbread-mansion-sim",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
+    "typecheck:worker": "tsc --noEmit --target ES2022 --module ESNext --moduleResolution bundler --lib ES2022,DOM --strict worker/index.ts worker/simRoom.ts",
+    "test:sim": "node scripts/headless-sim-check.mjs",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview --port 4173"
+    "preview": "vite preview --port 4173",
+    "cf:dry-run": "wrangler deploy --dry-run",
+    "cf:deploy": "npm run build && wrangler deploy"
   },
   "dependencies": {
     "three": "^0.170.0"

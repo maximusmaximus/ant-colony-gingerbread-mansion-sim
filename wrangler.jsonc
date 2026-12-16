@@ -32,11 +32,7 @@
       "tag": "v1",
       "new_sqlite_classes": ["SimRoom"]
     }
-  ],
-  "r2_buckets": [
-    {
-      "binding": "ASSETS_BUCKET",
-      "bucket_name": "ant-colony-mansion-assets"
-    }
   ]
+  // Optional R2 bucket for external KTX2/Draco assets (uncomment after creating bucket):
+  // "r2_buckets": [{ "binding": "ASSETS_BUCKET", "bucket_name": "ant-colony-mansion-assets" }]
 }
