@@ -1,62 +1,80 @@
-# Handoff for Google Antigravity / Gemini 4 Neon
+# HANDOFF.md — Ant Colony Gingerbread Mansion Simulation
 
-This repository contains a working prototype and full specifications for the Ant Colony Gingerbread Mansion Simulation.
+**For Google Antigravity / Gemini 4 Neon (or /swarm)**
 
-## Current State (Dec 2026)
-- Self-contained `index.html` prototype runs immediately in any modern browser (Three.js CDN).
-- Demonstrates: 1 ft × 1 ft four-sided dirt colony with paths/cavities, multi-room gingerbread mansion with candies and frosting, four species with distinct colors/sizes/speeds, simple stigmergic ant brains, slow devouring, OrbitControls, floating “i” icon only UI, per-ant stats on click, 5-minute kiosk auto-rotate.
-- In-memory vector store simulation ready for Cloudflare Vectorize.
-- README.md and SPEC.md contain the full original requirements + sophisticated feature list.
+This document is the primary hand-off. Start here.
 
-## What the Prototype Does Well
-- Scale and layout match the 1 ft base + mansion spec.
-- Minimal UI (“i” icon).
-- Responsive and touch-friendly.
-- Basic species differentiation.
-- Kiosk mode after inactivity.
+## Current State (Dec 15–16 2026)
 
-## Priority Build-Out for Antigravity (recommended order)
-1. **Scaffold proper Vite + TypeScript project** (configs already sketched in package.json / vite.config.ts / tsconfig.json). Move logic out of the single HTML into modular src/ files.
-2. **Upgrade ant brains**: Expand the FSM (wander / trail-follow / dig / carry / return / rest). Add local pheromone sensing and simple trail deposition. Species-specific parameters and behaviors (Leafcutter cut-and-carry, Fire alarm clustering, Carpenter excavation, Harvester efficient trails).
-3. **InstancedMesh for ants**: Scale to 200–2000 ants with good performance. Use LODs and device detection for quality tiers.
-4. **Better mansion & devouring**: Higher-detail procedural or loaded geometry. Per-candy / frosting health, shader-based erosion or dissolve, particle crumbs, realistic rates. Brand-style markings (stylized).
-5. **Cloudflare integration**:
-   - Vectorize: upsert ant state embeddings (pos/vel/energy/role/sensors) and query nearest successful trajectories for retrieval-augmented decisions.
-   - Durable Objects + WebSockets for multi-user shared observation.
-   - Workers Static Assets for hosting. R2 for assets.
-6. **WebGPU pheromone fields**: Compute shader for multi-channel diffusion/evaporation + visualization.
-7. **Advanced features** (from README): Progressive destruction physics, cinematic kiosk spline cameras, procedural digging (SDF/CSG/voxels), colony dynamics (queens, castes, birth/death), spatial audio, WebXR, glTF/JSON export, config-driven species/candy/house, accessibility.
-8. **Polish**: PBR materials (SSS frosting, specular sugar), shadows, fog, day/night optional, credits in “i” modal, GitHub Actions for asset optimization.
+Public repo: https://github.com/maximusmaximus/ant-colony-gingerbread-mansion-sim
 
-## Starting Prompt (copy-paste into Antigravity)
+### What is already built and runnable
+- **Self-contained `index.html`** (Three.js 0.170 via CDN, no build step required). Open it in any modern browser.
+- Four species with distinct parameters (color, size, speed, digRate, trail strength, load, aggression).
+- ~280 ants with simple but functional **FSM brains**:
+  - States: `WANDER`, `SEEK_FOOD`, `CARRY`, `RETURN`, `DIG`
+  - Species-specific biases (Carpenters dig more, Harvesters stronger trail follow, Fire more aggressive).
+- Coarse **pheromone influence grid** (24×24) with deposit on carry/high-energy and evaporation.
+- Procedural gingerbread mansion: multi-level body, frosting drips/ridge, windows, 40+ brand-style candies (M&M spheres, gumdrops, candy-cane segments).
+- Dirt base with four-sided walls and simple path grooves (1 unit = 1 inch, base ≈ 12×12).
+- Progressive devouring (house scales down over time + individual candy health/scale reduction).
+- Full UI matching requirements: only floating “i” icon + modal, click-to-select ant stats panel, 5-minute idle → kiosk auto-rotate (OrbitControls).
+- In-memory Vectorize simulation (upsert of position/velocity/energy/state).
+- Responsive, shadows, ACES tone mapping, fog, mobile-friendly pixelRatio cap.
+
+### What is intentionally still placeholder / next priority
+1. **Cloudflare Vectorize real integration** (Workers + bindings, batch upserts, nearest-neighbor queries for retrieval-augmented decisions).
+2. **Durable Objects + WebSockets** for multi-user shared simulation.
+3. **WebGPU compute pheromone fields** (replace CPU grid).
+4. **True progressive destruction**: per-candy/frosting health with shader erosion or mesh morphing, particle crumbs, optional Rapier.js physics for broken pieces.
+5. **Procedural / evolving tunnels** (CSG, SDF, or voxel digging that persists).
+6. **High-fidelity PBR assets** (KTX2/Draco compressed models from R2, SSS frosting, brand-accurate markings).
+7. **Advanced brains**: tiny MLPs or Workers AI scoring, full Vectorize retrieval of successful past trajectories, evolutionary parameter adaptation.
+8. **Colony dynamics**: queens, brood chambers, castes, birth/death.
+9. **Cinematic kiosk paths**, spatial audio, WebXR, export (glTF/JSON), config-driven species/house, quality tiers, accessibility.
+10. Full Vite + TypeScript project structure with modular files (recommended for long-term).
+
+## How to Run Right Now
+1. Clone the repo.
+2. Open `index.html` directly in a browser (or serve with any static server).
+3. Interact: orbit/zoom/pan, click ants for stats, wait 5 min for kiosk, open “i” for info.
+
+## Recommended Next Implementation Order for Antigravity
+1. **Keep the single-file prototype working** while you scaffold a Vite + TypeScript project.
+2. Extract ants, house, pheromone, and UI into modules.
+3. Add real Cloudflare Worker + Vectorize + Durable Object bindings (see SPEC.md for schema).
+4. Implement GPU pheromone compute + visual heatmap/trails.
+5. Replace scale-based devouring with per-object health + visual destruction.
+6. Layer the remaining sophisticated features from README.md / SPEC.md.
+7. Optimize (InstancedMesh for all ants, LOD, device detection) and deploy to Cloudflare Workers Static Assets.
+
+## Starting Prompt (copy-paste ready)
 ```
-Implement the full Ant Colony Gingerbread Mansion Simulation from the README.md in this repo.
+You are continuing development of the Ant Colony Gingerbread Mansion Simulation.
 
-Start from the existing index.html prototype and the modular structure hints. 
+Repo: https://github.com/maximusmaximus/ant-colony-gingerbread-mansion-sim
 
-Priority:
-1. Make a clean Vite + TypeScript project.
-2. Significantly upgrade the ant brains (FSM + stigmergy + species differences) and use InstancedMesh.
-3. Improve the gingerbread mansion visuals and make devouring more realistic (per-object health + particles).
-4. Add Cloudflare Vectorize persistence for ant states and Durable Objects for shared state.
-5. Then layer sophisticated features (WebGPU pheromones, multi-user, advanced destruction, cinematic cameras, etc.).
+Read HANDOFF.md, README.md, and SPEC.md first. Then examine the current enhanced index.html prototype.
 
-Keep the UI minimal (only floating “i” icon). Target 60 fps desktop / solid mobile. Use best practices for Three.js + Cloudflare.
+Goals:
+- Preserve the working single-file demo while expanding into a proper Vite + TypeScript + Three.js (WebGPU preferred) project.
+- Implement the full original requirements plus the sophisticated feature list.
+- Priority order: solid real-time simulation → Vectorize persistence & nearest-neighbor brains → Durable Objects multi-user → WebGPU pheromones → realistic progressive destruction → remaining polish.
 
-The prototype is a working reference — expand it rather than replace the core experience.
+Target performance: 60 fps desktop (500–2000 ants), 30+ fps mobile (100–400 ants).
+UI constraint: default view has no text except the floating “i” icon.
+Scale: 1 unit = 1 inch; base 12×12; mansion up to ~12-unit cube.
+
+Use the existing prototype as the concrete starting point. Make the simulation feel alive, watchable, and progressively more sophisticated.
 ```
 
-## Files to focus on
-- index.html (current prototype)
-- README.md (full specs + feature list)
-- SPEC.md (schema & architecture)
-- (to be created) src/main.ts, src/ants.ts, src/mansion.ts, src/vectorize.ts, wrangler.toml, etc.
+## Files in this hand-off
+- `index.html` — Enhanced runnable prototype (current best demo).
+- `README.md` — Full original specs + sophisticated feature list + roadmap.
+- `SPEC.md` — Technical schema, Vectorize details, architecture diagram, performance targets.
+- `HANDOFF.md` — This document (primary entry point for agents).
+- `package.json` — Minimal stub (expand into full Vite project).
 
-## Notes for the agent
-- Scale: 1 unit ≈ 1 inch. Base 12×12. Mansion up to ~12 units tall.
-- Four species: Leafcutter (Atta), Fire (Solenopsis), Carpenter (Camponotus), Harvester (Pogonomyrmex).
-- Default site has no text except the “i” icon.
-- After 5 minutes idle → kiosk auto-rotate.
-- Best Cloudflare tooling: Workers Static Assets + Vectorize + Durable Objects + R2.
+**The prototype already demonstrates the core scale, species differentiation, basic ant brains, devouring, minimal UI, and kiosk behavior.** Use it as the foundation and build the remaining sophisticated layers on top.
 
-Clone this repo and begin. The prototype already runs; build on it.
+Good luck — make it spectacular.
