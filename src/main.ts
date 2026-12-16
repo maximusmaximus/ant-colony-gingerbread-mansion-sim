@@ -25,6 +25,7 @@ import {
   exportVectorTrajectories,
 } from './ui/exporters';
 import { OverlayUI } from './ui/overlayUI';
+import { WebXRController } from './ui/webxrSupport';
 
 function bootstrap(): void {
   const container = document.getElementById('canvas-container');
@@ -131,21 +132,26 @@ function bootstrap(): void {
   const dustPoints = new THREE.Points(dustGeo, dustMat);
   scene.add(dustPoints);
 
+  // Unified Diorama Root (scales cleanly to 1:1 physical 1ft scale during WebXR AR/VR!)
+  const dioramaRoot = new THREE.Group();
+  dioramaRoot.name = 'DioramaRoot';
+  scene.add(dioramaRoot);
+
   // Build Procedural PBR Textures + World Geometry
   const textures = createProceduralTextures();
   const dirtColony = createDirtColonyWorld(textures);
-  scene.add(dirtColony.group);
+  dioramaRoot.add(dirtColony.group);
 
   const mansion = createGingerbreadMansion(textures);
-  scene.add(mansion.group);
+  dioramaRoot.add(mansion.group);
 
   // Core Simulation Engines
   const vectorMemory = new VectorMemoryEngine();
   let pheromones = new PheromoneField(activePreset.pheromoneRes);
-  scene.add(pheromones.overlayMesh);
+  dioramaRoot.add(pheromones.overlayMesh);
 
   let crumbs = new CrumbPhysicsSystem(activePreset.maxCrumbs);
-  scene.add(crumbs.mesh);
+  dioramaRoot.add(crumbs.mesh);
 
   let sim = new AntColonySimulation(
     activePreset,
@@ -155,7 +161,9 @@ function bootstrap(): void {
     crumbs,
     vectorMemory
   );
-  scene.add(sim.group);
+  dioramaRoot.add(sim.group);
+
+  const webxr = new WebXRController(renderer, scene, dioramaRoot);
 
   // Camera Director, Audio & Cloudflare Sync
   const cameraDirector = new CinematicCameraDirector(camera, controls);
@@ -194,16 +202,16 @@ function bootstrap(): void {
     keyLight.shadow.map = null;
 
     const pheroWasVisible = pheromones.isVisible();
-    scene.remove(pheromones.overlayMesh);
+    dioramaRoot.remove(pheromones.overlayMesh);
     pheromones = new PheromoneField(activePreset.pheromoneRes);
     pheromones.setVisible(pheroWasVisible);
-    scene.add(pheromones.overlayMesh);
+    dioramaRoot.add(pheromones.overlayMesh);
 
-    scene.remove(crumbs.mesh);
+    dioramaRoot.remove(crumbs.mesh);
     crumbs = new CrumbPhysicsSystem(activePreset.maxCrumbs);
-    scene.add(crumbs.mesh);
+    dioramaRoot.add(crumbs.mesh);
 
-    scene.remove(sim.group);
+    dioramaRoot.remove(sim.group);
     sim = new AntColonySimulation(
       activePreset,
       dirtColony,
@@ -212,7 +220,7 @@ function bootstrap(): void {
       crumbs,
       vectorMemory
     );
-    scene.add(sim.group);
+    dioramaRoot.add(sim.group);
     followAnt = false;
     cameraDirector.followTarget = null;
   }
@@ -275,6 +283,12 @@ function bootstrap(): void {
     },
     onDropTreat() {
       dropRandomTreat();
+    },
+    onTriggerCollapse() {
+      mansion.triggerCollapseDemo();
+    },
+    onToggleWebXR() {
+      void webxr.toggleSession();
     },
     onFocusColony(id) {
       followAnt = false;
@@ -437,13 +451,12 @@ function bootstrap(): void {
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
 
-  // Main 60 FPS Animation Loop
+  // Main 60 FPS Animation Loop (renderer.setAnimationLoop required for WebXR support)
   const clock = new THREE.Clock();
   let fpsSmooth = 60;
   let uiAccum = 0;
 
   function animate(): void {
-    requestAnimationFrame(animate);
     const rawDt = Math.min(clock.getDelta(), 0.05);
     const elapsed = clock.elapsedTime;
     if (rawDt > 0.0005) {
@@ -452,6 +465,11 @@ function bootstrap(): void {
 
     if (!paused) {
       sim.update(rawDt, simSpeed);
+      mansion.updateCollapsePhysics(
+        rawDt * Math.min(simSpeed, 3),
+        (origin, colorHex, count) => crumbs.emitBurst(origin, colorHex, count, false),
+        () => audio.playCollapseRumble()
+      );
       pheromones.update(rawDt * simSpeed, elapsed);
       crumbs.update(rawDt * Math.min(simSpeed, 4));
       audio.triggerActivity(sim.recentChews, sim.recentDigs, rawDt);
@@ -484,7 +502,9 @@ function bootstrap(): void {
       cameraDirector.followTarget = null;
     }
 
-    cameraDirector.update(rawDt);
+    if (!renderer.xr.isPresenting) {
+      cameraDirector.update(rawDt);
+    }
     renderer.render(scene, camera);
 
     // Refresh UI DOM at a clean 6 Hz (zero overhead while canvas runs at 60 FPS!)
@@ -508,6 +528,8 @@ function bootstrap(): void {
         kioskActive: cameraDirector.kioskActive,
         followAnt,
         mansionIntegrity: mansion.getRemainingIntegrity(),
+        collapseStage: mansion.getCollapseStage(),
+        xrState: webxr.getState(),
         activeEdibles: mansion.getActiveEdibleCount(),
         totalEdibles: mansion.edibles.length,
         colonies: sim.getColonyMetrics(),
@@ -520,7 +542,7 @@ function bootstrap(): void {
     }
   }
 
-  animate();
+  renderer.setAnimationLoop(animate);
 }
 
 bootstrap();

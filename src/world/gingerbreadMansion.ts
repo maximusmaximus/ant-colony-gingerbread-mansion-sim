@@ -12,6 +12,8 @@ export type EdibleCategory =
 
 export type MansionZone = 'terrace' | 'interior_g' | 'wall' | 'interior_u' | 'roof';
 
+export type CollapseStage = 'intact' | 'sagging' | 'turret_fallen' | 'collapsed';
+
 export interface EdibleTarget {
   id: number;
   mesh: THREE.Object3D;
@@ -27,6 +29,11 @@ export interface EdibleTarget {
   structural: boolean;
   destroyed: boolean;
   dynamicDrop?: boolean;
+  attachedToCollapse?: boolean;
+}
+
+export interface DebrisBurstCallback {
+  (origin: THREE.Vector3, colorHex: number, count: number): void;
 }
 
 export interface GingerbreadMansionWorld {
@@ -36,9 +43,22 @@ export interface GingerbreadMansionWorld {
   setInteriorXray(enabled: boolean): void;
   damageEdible(target: EdibleTarget, amount: number): boolean;
   spawnDroppedTreat(pos: THREE.Vector3): EdibleTarget;
-  getRemainingIntegrity(): number; // 0..1
+  updateCollapsePhysics(dt: number, onDebrisBurst?: DebrisBurstCallback, onCollapseSound?: () => void): void;
+  triggerCollapseDemo(): void;
+  getCollapseStage(): CollapseStage;
+  getStructuralIntegrity(): number;
+  getRemainingIntegrity(): number;
   getActiveEdibleCount(): number;
   rebuild(): void;
+}
+
+interface RigidFallState {
+  active: boolean;
+  settled: boolean;
+  vel: THREE.Vector3;
+  rotVel: THREE.Vector3;
+  floorY: number;
+  bounces: number;
 }
 
 const Y0 = WORLD.TERRACE_Y; // 3.60
@@ -62,7 +82,6 @@ export function createGingerbreadMansion(
   const group = new THREE.Group();
   group.name = 'GingerbreadMansion';
 
-  // Shared high-fidelity PBR materials
   const gingerWallMat = new THREE.MeshStandardMaterial({
     map: textures.gingerbreadMap,
     bumpMap: textures.gingerbreadBump,
@@ -186,7 +205,6 @@ export function createGingerbreadMansion(
       })
   );
 
-  // Reusable shared candy geometries
   const mmGeo = new THREE.SphereGeometry(0.22, 16, 12);
   mmGeo.scale(1.0, 1.0, 0.52);
 
@@ -206,6 +224,31 @@ export function createGingerbreadMansion(
   const dynamicDropsGroup = new THREE.Group();
   dynamicDropsGroup.name = 'DroppedTreats';
 
+  // Articulated structural collapse groups
+  let roofAssembly = new THREE.Group();
+  let turretSpireAssembly = new THREE.Group();
+  let roofBasePos = new THREE.Vector3();
+  let turretBasePos = new THREE.Vector3();
+  let collapseStage: CollapseStage = 'intact';
+  let creakTimer = 0;
+
+  let turretFall: RigidFallState = {
+    active: false,
+    settled: false,
+    vel: new THREE.Vector3(),
+    rotVel: new THREE.Vector3(),
+    floorY: Y0 + 0.85,
+    bounces: 0,
+  };
+  let roofFall: RigidFallState = {
+    active: false,
+    settled: false,
+    vel: new THREE.Vector3(),
+    rotVel: new THREE.Vector3(),
+    floorY: Y0 + 4.9,
+    bounces: 0,
+  };
+
   const interiorLight = new THREE.PointLight(0xffb45c, 2.2, 14, 1.4);
   interiorLight.position.set(0, Y0 + 2.4, 0);
   group.add(interiorLight);
@@ -219,7 +262,8 @@ export function createGingerbreadMansion(
     nutrition: number,
     crumbColorHex: number,
     structural = false,
-    dynamicDrop = false
+    dynamicDrop = false,
+    attachedToCollapse = false
   ): EdibleTarget {
     mesh.updateMatrixWorld(true);
     const wp = new THREE.Vector3();
@@ -239,6 +283,7 @@ export function createGingerbreadMansion(
       structural,
       destroyed: false,
       dynamicDrop,
+      attachedToCollapse,
     };
     edibles.push(target);
     return target;
@@ -251,7 +296,9 @@ export function createGingerbreadMansion(
     normal: THREE.Vector3,
     zone: MansionZone,
     colorIdx: number,
-    scale = 1.0
+    scale = 1.0,
+    parent: THREE.Object3D = group,
+    attachedToCollapse = false
   ): void {
     const key = mmKeys[colorIdx % mmKeys.length];
     const mesh = new THREE.Mesh(mmGeo, mmMats[key]);
@@ -261,8 +308,8 @@ export function createGingerbreadMansion(
     mesh.lookAt(lookTarget);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    group.add(mesh);
-    registerEdible(mesh, 'mm', zone, normal, 1.0, 1.4, mmColorHex[key], false);
+    parent.add(mesh);
+    registerEdible(mesh, 'mm', zone, normal, 1.0, 1.4, mmColorHex[key], false, false, attachedToCollapse);
   }
 
   function addGumdrop(
@@ -271,7 +318,9 @@ export function createGingerbreadMansion(
     z: number,
     zone: MansionZone,
     colorIdx: number,
-    scale = 1.0
+    scale = 1.0,
+    parent: THREE.Object3D = group,
+    attachedToCollapse = false
   ): void {
     const idx = colorIdx % gumdropPalette.length;
     const mesh = new THREE.Mesh(gumdropGeo, gumdropMats[idx]);
@@ -279,7 +328,7 @@ export function createGingerbreadMansion(
     mesh.scale.setScalar(scale);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    group.add(mesh);
+    parent.add(mesh);
     registerEdible(
       mesh,
       'gumdrop',
@@ -288,7 +337,9 @@ export function createGingerbreadMansion(
       1.15,
       1.5,
       gumdropPalette[idx].hex,
-      false
+      false,
+      false,
+      attachedToCollapse
     );
   }
 
@@ -299,7 +350,9 @@ export function createGingerbreadMansion(
     normal: THREE.Vector3,
     zone: MansionZone,
     green = false,
-    scale = 1.0
+    scale = 1.0,
+    parent: THREE.Object3D = group,
+    attachedToCollapse = false
   ): void {
     const mesh = new THREE.Mesh(peppermintGeo, green ? peppermintGreenMat : peppermintRedMat);
     mesh.position.set(x, y, z);
@@ -308,7 +361,7 @@ export function createGingerbreadMansion(
     mesh.lookAt(lookTarget);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    group.add(mesh);
+    parent.add(mesh);
     registerEdible(
       mesh,
       'peppermint',
@@ -317,7 +370,9 @@ export function createGingerbreadMansion(
       1.35,
       1.7,
       green ? 0x26b868 : 0xe32436,
-      false
+      false,
+      false,
+      attachedToCollapse
     );
   }
 
@@ -353,7 +408,9 @@ export function createGingerbreadMansion(
     z: number,
     radius: number,
     zone: MansionZone,
-    isIcicle = false
+    isIcicle = false,
+    parent: THREE.Object3D = group,
+    attachedToCollapse = false
   ): void {
     const mesh = isIcicle
       ? new THREE.Mesh(icicleGeo, frostingMat)
@@ -366,7 +423,7 @@ export function createGingerbreadMansion(
     }
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    group.add(mesh);
+    parent.add(mesh);
     registerEdible(
       mesh,
       'frosting',
@@ -375,7 +432,9 @@ export function createGingerbreadMansion(
       0.95,
       1.2,
       0xfff6e8,
-      false
+      false,
+      false,
+      attachedToCollapse
     );
   }
 
@@ -418,7 +477,6 @@ export function createGingerbreadMansion(
       header.receiveShadow = true;
       wallGroup.add(header);
 
-      // Piped frosting archway trim around open entrance
       const archTrim = new THREE.Mesh(
         new THREE.TorusGeometry(doorW / 2 + 0.04, 0.1, 8, 18, Math.PI),
         frostingMat
@@ -432,12 +490,10 @@ export function createGingerbreadMansion(
         wallGroup.add(jamb);
       }
 
+      group.add(wallGroup);
       if (registerStructural) {
-        group.add(wallGroup);
         registerEdible(leftSeg, 'gingerbread', 'wall', normal, 4.5, 2.2, 0xb86d2e, true);
         registerEdible(rightSeg, 'gingerbread', 'wall', normal, 4.5, 2.2, 0xb86d2e, true);
-      } else {
-        group.add(wallGroup);
       }
     } else {
       const panel = new THREE.Mesh(new THREE.BoxGeometry(w, h, thickness), mat);
@@ -464,7 +520,6 @@ export function createGingerbreadMansion(
     wg.position.set(x, y, z);
     wg.rotation.y = rotY;
 
-    // Thick piped royal icing outer frame
     const frameTop = new THREE.Mesh(new THREE.BoxGeometry(w + 0.24, 0.14, 0.18), frostingMat);
     frameTop.position.y = h / 2 + 0.04;
     wg.add(frameTop);
@@ -479,7 +534,6 @@ export function createGingerbreadMansion(
       wg.add(jamb);
     }
 
-    // Glowing translucent amber sugar-glass pane
     const pane = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.06), sugarGlassMat);
     wg.add(pane);
 
@@ -487,19 +541,38 @@ export function createGingerbreadMansion(
   }
 
   function buildMansionGeometry(): void {
-    // Clear previous meshes cleanly if rebuilding
     group.clear();
     group.add(interiorLight);
     dynamicDropsGroup.clear();
     group.add(dynamicDropsGroup);
     edibles.length = 0;
 
-    const gw = WORLD.GROUND_W; // 8.8
-    const gd = WORLD.GROUND_D; // 7.8
-    const gh = WORLD.GROUND_H; // 3.7
-    const uw = WORLD.UPPER_W;  // 7.6
-    const ud = WORLD.UPPER_D;  // 6.6
-    const uh = WORLD.UPPER_H;  // 3.2
+    // Reset collapse physics state cleanly
+    collapseStage = 'intact';
+    creakTimer = 0;
+    turretFall = {
+      active: false,
+      settled: false,
+      vel: new THREE.Vector3(),
+      rotVel: new THREE.Vector3(),
+      floorY: Y0 + 0.65,
+      bounces: 0,
+    };
+    roofFall = {
+      active: false,
+      settled: false,
+      vel: new THREE.Vector3(),
+      rotVel: new THREE.Vector3(),
+      floorY: Y0 + 5.15,
+      bounces: 0,
+    };
+
+    const gw = WORLD.GROUND_W;
+    const gd = WORLD.GROUND_D;
+    const gh = WORLD.GROUND_H;
+    const uw = WORLD.UPPER_W;
+    const ud = WORLD.UPPER_D;
+    const uh = WORLD.UPPER_H;
     const wallT = 0.28;
 
     // 1. FROSTED BASE SLAB & INTERIOR FLOOR
@@ -518,75 +591,29 @@ export function createGingerbreadMansion(
     gFloor.receiveShadow = true;
     group.add(gFloor);
 
-    // 2. GROUND FLOOR EXTERIOR WALLS (4 sides, open arched doorways on South & North + side portal on West!)
-    // Front wall (South, +Z) uses X-ray toggleable material so interior rooms can be revealed!
-    buildWallWithOpenings(
-      gw,
-      gh,
-      wallT,
-      new THREE.Vector3(0, floorY, gd / 2),
-      0,
-      true,
-      gingerXrayMat,
-      new THREE.Vector3(0, 0, 1)
-    );
-    // Back wall (North, -Z) with open rear garden arch
-    buildWallWithOpenings(
-      gw,
-      gh,
-      wallT,
-      new THREE.Vector3(0, floorY, -gd / 2),
-      Math.PI,
-      true,
-      gingerWallMat,
-      new THREE.Vector3(0, 0, -1)
-    );
-    // Left wall (West, -X) with open side arch for Carpenter colony entry
-    buildWallWithOpenings(
-      gd,
-      gh,
-      wallT,
-      new THREE.Vector3(-gw / 2, floorY, 0),
-      -Math.PI / 2,
-      true,
-      gingerWallMat,
-      new THREE.Vector3(-1, 0, 0)
-    );
-    // Right wall (East, +X) with open side arch for Harvester colony entry
-    buildWallWithOpenings(
-      gd,
-      gh,
-      wallT,
-      new THREE.Vector3(gw / 2, floorY, 0),
-      Math.PI / 2,
-      true,
-      gingerXrayMat,
-      new THREE.Vector3(1, 0, 0)
-    );
+    // 2. GROUND FLOOR EXTERIOR WALLS
+    buildWallWithOpenings(gw, gh, wallT, new THREE.Vector3(0, floorY, gd / 2), 0, true, gingerXrayMat, new THREE.Vector3(0, 0, 1));
+    buildWallWithOpenings(gw, gh, wallT, new THREE.Vector3(0, floorY, -gd / 2), Math.PI, true, gingerWallMat, new THREE.Vector3(0, 0, -1));
+    buildWallWithOpenings(gd, gh, wallT, new THREE.Vector3(-gw / 2, floorY, 0), -Math.PI / 2, true, gingerWallMat, new THREE.Vector3(-1, 0, 0));
+    buildWallWithOpenings(gd, gh, wallT, new THREE.Vector3(gw / 2, floorY, 0), Math.PI / 2, true, gingerXrayMat, new THREE.Vector3(1, 0, 0));
 
-    // Piped icing vertical corner quoins on ground floor
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
-        const cornerIcing = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.16, 0.19, gh + 0.15, 10),
-          frostingMat
-        );
+        const cornerIcing = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.19, gh + 0.15, 10), frostingMat);
         cornerIcing.position.set(sx * (gw / 2 + 0.04), floorY + gh / 2, sz * (gd / 2 + 0.04));
         cornerIcing.castShadow = true;
         group.add(cornerIcing);
       }
     }
 
-    // 3. GROUND FLOOR INTERIOR ROOM PARTITIONS (4 Rooms with open internal doorways!)
+    // 3. GROUND FLOOR INTERIOR PARTITIONS & FURNITURE
     const partH = gh - 0.18;
-    // East-West divider wall with wide central doorway
     for (const sx of [-1, 1]) {
       const part = new THREE.Mesh(new THREE.BoxGeometry(2.8, partH, 0.18), gingerWallMat);
       part.position.set(sx * 2.75, floorY + partH / 2, 0);
       part.receiveShadow = true;
       group.add(part);
     }
-    // North-South divider wall with wide doorways into Foyer & Banquet Hall
     for (const sz of [-1, 1]) {
       const part = new THREE.Mesh(new THREE.BoxGeometry(0.18, partH, 2.2), gingerWallMat);
       part.position.set(0, floorY + partH / 2, sz * 2.55);
@@ -594,21 +621,17 @@ export function createGingerbreadMansion(
       group.add(part);
     }
 
-    // INTERIOR FURNITURE & ROOM DETAILS (visible through windows, doorways, & X-ray mode!)
-    // Room 1 (South-West Parlor): Gingerbread fireplace hearth + gumdrop ottomans
+    // Parlor hearth & ottomans
     const hearth = new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.35, 0.65), gingerWallMat);
     hearth.position.set(-3.4, floorY + 0.68, 2.2);
     group.add(hearth);
-    const ember = new THREE.Mesh(
-      new THREE.SphereGeometry(0.24, 10, 8),
-      new THREE.MeshBasicMaterial({ color: 0xff7b29 })
-    );
+    const ember = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), new THREE.MeshBasicMaterial({ color: 0xff7b29 }));
     ember.position.set(-3.0, floorY + 0.34, 2.2);
     group.add(ember);
     addGumdrop(-2.0, floorY + 0.04, 2.1, 'interior_g', 0, 1.15);
     addGumdrop(-2.2, floorY + 0.04, 1.25, 'interior_g', 3, 1.1);
 
-    // Room 2 (North-West Banquet Hall): Chocolate wafer banquet table + candy centerpiece!
+    // Banquet table
     const tableTop = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.14, 1.25), roofShingleMat);
     tableTop.position.set(-2.35, floorY + 0.72, -1.95);
     tableTop.castShadow = true;
@@ -625,7 +648,7 @@ export function createGingerbreadMansion(
     addMM(-1.75, floorY + 0.83, -1.95, new THREE.Vector3(0, 1, 0), 'interior_g', 1, 0.95);
     addPeppermint(-2.35, floorY + 0.84, -1.55, new THREE.Vector3(0, 1, 0), 'interior_g', false, 0.65);
 
-    // Room 3 (North-East Frosting Kitchen): Icing counter + sugar cubes + candies
+    // Kitchen counter
     const counter = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.78, 0.85), frostingMat);
     counter.position.set(2.35, floorY + 0.39, -2.95);
     group.add(counter);
@@ -633,7 +656,7 @@ export function createGingerbreadMansion(
     addGumdrop(2.45, floorY + 0.78, -2.95, 'interior_g', 1, 1.0);
     addMM(2.95, floorY + 0.82, -2.95, new THREE.Vector3(0, 1, 0), 'interior_g', 4, 1.0);
 
-    // Room 4 (South-East Grand Foyer): Piped Wafer Staircase ascending to Second Floor!
+    // Foyer staircase
     const stairSteps = 9;
     for (let s = 0; s < stairSteps; s++) {
       const step = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.22, 0.36), gingerWallMat);
@@ -644,12 +667,11 @@ export function createGingerbreadMansion(
         addFrostingGlob(2.9, floorY + 0.38 + s * (gh / stairSteps), 2.5 - s * 0.36, 0.13, 'interior_g');
       }
     }
-    // Interior candy crumbs scattered along foyer floor to lure ants inside
     addMM(0.5, floorY + 0.08, 1.5, new THREE.Vector3(0, 1, 0), 'interior_g', 2, 0.9);
     addMM(-0.7, floorY + 0.08, -0.5, new THREE.Vector3(0, 1, 0), 'interior_g', 3, 0.9);
     addGumdrop(1.2, floorY + 0.04, -0.8, 'interior_g', 4, 0.95);
 
-    // 4. GROUND FLOOR WINDOWS (Front, Back, Left, Right)
+    // 4. GROUND FLOOR WINDOWS
     addSugarWindow(-2.65, floorY + 1.95, gd / 2 + 0.15, 0);
     addSugarWindow(2.65, floorY + 1.95, gd / 2 + 0.15, 0);
     addSugarWindow(-2.65, floorY + 1.95, -gd / 2 - 0.15, Math.PI);
@@ -659,13 +681,12 @@ export function createGingerbreadMansion(
     addSugarWindow(gw / 2 + 0.15, floorY + 1.95, -2.15, Math.PI / 2);
     addSugarWindow(gw / 2 + 0.15, floorY + 1.95, 2.15, Math.PI / 2);
 
-    // 5. FRONT VERANDA PORCH (South entrance with striped Candy-Cane Columns!)
+    // 5. FRONT VERANDA PORCH & CANDY CANES
     const porchDeck = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.18, 1.35), frostingMat);
     porchDeck.position.set(0, Y0 + 0.11, gd / 2 + 0.72);
     porchDeck.receiveShadow = true;
     group.add(porchDeck);
 
-    // Flanking Candy Canes at Front & Rear Portals!
     addCandyCane(-1.35, floorY, gd / 2 + 1.15, -0.35, 'terrace', 1.25);
     addCandyCane(1.35, floorY, gd / 2 + 1.15, Math.PI + 0.35, 'terrace', 1.25);
     addCandyCane(-1.18, floorY, -gd / 2 - 0.55, 0.2, 'terrace', 1.15);
@@ -673,22 +694,17 @@ export function createGingerbreadMansion(
 
     // 6. SECOND FLOOR SLAB, BALCONY & WALLS
     const floor2Y = floorY + gh;
-    const upperSlab = new THREE.Mesh(
-      new THREE.BoxGeometry(gw + 0.45, 0.24, gd + 0.45),
-      frostingMat
-    );
+    const upperSlab = new THREE.Mesh(new THREE.BoxGeometry(gw + 0.45, 0.24, gd + 0.45), frostingMat);
     upperSlab.position.set(0, floor2Y + 0.08, 0);
     upperSlab.castShadow = true;
     upperSlab.receiveShadow = true;
     group.add(upperSlab);
 
-    // Front overhanging Balcony Deck (above veranda)
     const balcony = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.2, 1.45), frostingMat);
     balcony.position.set(0, floor2Y + 0.08, gd / 2 + 0.65);
     balcony.castShadow = true;
     group.add(balcony);
 
-    // Balcony Candy-Cane mini-posts & peppermint medallions
     for (const bx of [-1.45, -0.5, 0.5, 1.45]) {
       addGumdrop(bx, floor2Y + 0.18, gd / 2 + 1.22, 'interior_u', Math.abs(Math.round(bx * 2)), 0.85);
     }
@@ -696,61 +712,21 @@ export function createGingerbreadMansion(
     addPeppermint(0.0, floor2Y + 0.48, gd / 2 + 1.32, new THREE.Vector3(0, 0, 1), 'wall', true, 0.88);
     addPeppermint(1.0, floor2Y + 0.48, gd / 2 + 1.32, new THREE.Vector3(0, 0, 1), 'wall', false, 0.82);
 
-    // Second-floor interior checkerboard floor
     const uFloor = new THREE.Mesh(new THREE.BoxGeometry(uw - 0.15, 0.06, ud - 0.15), interiorFloorMat);
     uFloor.position.set(0, floor2Y + 0.22, 0);
     group.add(uFloor);
 
-    // Second-floor interior candies (upper bedrooms!)
     addGumdrop(-2.0, floor2Y + 0.25, 0.6, 'interior_u', 0, 1.0);
     addMM(-1.2, floor2Y + 0.29, -1.1, new THREE.Vector3(0, 1, 0), 'interior_u', 5, 0.95);
     addMM(1.4, floor2Y + 0.29, 0.8, new THREE.Vector3(0, 1, 0), 'interior_u', 1, 0.95);
     addFrostingGlob(0.2, floor2Y + 0.34, -1.4, 0.26, 'interior_u');
 
     const uBaseY = floor2Y + 0.2;
-    // Upper walls (Front uses X-ray toggleable material; open French balcony door on South!)
-    buildWallWithOpenings(
-      uw,
-      uh,
-      wallT,
-      new THREE.Vector3(0, uBaseY, ud / 2),
-      0,
-      true,
-      gingerXrayMat,
-      new THREE.Vector3(0, 0, 1)
-    );
-    buildWallWithOpenings(
-      uw,
-      uh,
-      wallT,
-      new THREE.Vector3(0, uBaseY, -ud / 2),
-      Math.PI,
-      false,
-      gingerWallMat,
-      new THREE.Vector3(0, 0, -1)
-    );
-    buildWallWithOpenings(
-      ud,
-      uh,
-      wallT,
-      new THREE.Vector3(-uw / 2, uBaseY, 0),
-      -Math.PI / 2,
-      false,
-      gingerWallMat,
-      new THREE.Vector3(-1, 0, 0)
-    );
-    buildWallWithOpenings(
-      ud,
-      uh,
-      wallT,
-      new THREE.Vector3(uw / 2, uBaseY, 0),
-      Math.PI / 2,
-      false,
-      gingerXrayMat,
-      new THREE.Vector3(1, 0, 0)
-    );
+    buildWallWithOpenings(uw, uh, wallT, new THREE.Vector3(0, uBaseY, ud / 2), 0, true, gingerXrayMat, new THREE.Vector3(0, 0, 1));
+    buildWallWithOpenings(uw, uh, wallT, new THREE.Vector3(0, uBaseY, -ud / 2), Math.PI, false, gingerWallMat, new THREE.Vector3(0, 0, -1));
+    buildWallWithOpenings(ud, uh, wallT, new THREE.Vector3(-uw / 2, uBaseY, 0), -Math.PI / 2, false, gingerWallMat, new THREE.Vector3(-1, 0, 0));
+    buildWallWithOpenings(ud, uh, wallT, new THREE.Vector3(uw / 2, uBaseY, 0), Math.PI / 2, false, gingerXrayMat, new THREE.Vector3(1, 0, 0));
 
-    // Second floor windows
     addSugarWindow(-2.25, uBaseY + 1.6, ud / 2 + 0.15, 0, 1.0, 1.2);
     addSugarWindow(2.25, uBaseY + 1.6, ud / 2 + 0.15, 0, 1.0, 1.2);
     addSugarWindow(-2.1, uBaseY + 1.6, -ud / 2 - 0.15, Math.PI, 1.0, 1.2);
@@ -758,28 +734,27 @@ export function createGingerbreadMansion(
     addSugarWindow(-uw / 2 - 0.15, uBaseY + 1.6, 0, -Math.PI / 2, 1.15, 1.25);
     addSugarWindow(uw / 2 + 0.15, uBaseY + 1.6, 0, Math.PI / 2, 1.15, 1.25);
 
-    // 7. STEEP VICTORIAN GABLE ROOF WITH CHOCOLATE-WAFER SHINGLES & ICING RIDGE
-    const roofBaseY = uBaseY + uh; // ~10.93
-    const roofH = WORLD.ROOF_H;    // 3.50 (peak at ~14.43 -> 10.83 inches tall mansion!)
-    const roofHalfSpan = ud / 2 + 0.72; // 4.02
+    // 7. ARTICULATED GABLE ROOF ASSEMBLY (supports progressive sag + dramatic cave-in!)
+    const roofBaseY = uBaseY + uh;
+    const roofH = WORLD.ROOF_H;
+    const roofHalfSpan = ud / 2 + 0.72;
     const slopeLen = Math.hypot(roofHalfSpan, roofH);
     const slopeAngle = Math.atan2(roofH, roofHalfSpan);
     const roofLenX = uw + 1.15;
 
+    roofAssembly = new THREE.Group();
+    roofAssembly.name = 'RoofCollapseAssembly';
+    roofBasePos.set(0, roofBaseY, 0);
+    roofAssembly.position.copy(roofBasePos);
+    group.add(roofAssembly);
+
     for (const side of [-1, 1]) {
-      const panel = new THREE.Mesh(
-        new THREE.BoxGeometry(roofLenX, 0.22, slopeLen),
-        roofShingleMat
-      );
-      panel.position.set(
-        0,
-        roofBaseY + roofH / 2,
-        side * (roofHalfSpan / 2)
-      );
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(roofLenX, 0.22, slopeLen), roofShingleMat);
+      panel.position.set(0, roofH / 2, side * (roofHalfSpan / 2));
       panel.rotation.x = side * slopeAngle;
       panel.castShadow = true;
       panel.receiveShadow = true;
-      group.add(panel);
+      roofAssembly.add(panel);
       registerEdible(
         panel,
         'gingerbread',
@@ -788,11 +763,12 @@ export function createGingerbreadMansion(
         6.0,
         2.5,
         0x5a3018,
+        true,
+        false,
         true
       );
     }
 
-    // Triangular Gable End Walls (West & East)
     const gableShape = new THREE.Shape();
     gableShape.moveTo(-ud / 2, 0);
     gableShape.lineTo(ud / 2, 0);
@@ -803,25 +779,20 @@ export function createGingerbreadMansion(
     gableGeo.translate(-0.12, 0, 0);
     for (const sx of [-1, 1]) {
       const gMesh = new THREE.Mesh(gableGeo, sx === 1 ? gingerXrayMat : gingerWallMat);
-      gMesh.position.set(sx * (uw / 2), roofBaseY, 0);
+      gMesh.position.set(sx * (uw / 2), 0, 0);
       gMesh.castShadow = true;
-      group.add(gMesh);
+      roofAssembly.add(gMesh);
     }
 
-    // Thick Piped Royal Icing Roof Ridge Cap & Gable Bargeboards
-    const ridgeCap = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.28, 0.34, roofLenX + 0.2, 12),
-      frostingMat
-    );
+    const ridgeCap = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, roofLenX + 0.2, 12), frostingMat);
     ridgeCap.rotation.z = Math.PI / 2;
-    ridgeCap.position.set(0, roofBaseY + roofH + 0.04, 0);
+    ridgeCap.position.set(0, roofH + 0.04, 0);
     ridgeCap.castShadow = true;
-    group.add(ridgeCap);
+    roofAssembly.add(ridgeCap);
 
-    // Attic Dormer Windows (Front South & Back North)
     for (const sz of [-1, 1]) {
       const dorm = new THREE.Group();
-      dorm.position.set(0, roofBaseY + 1.25, sz * 2.18);
+      dorm.position.set(0, 1.25, sz * 2.18);
       if (sz === -1) dorm.rotation.y = Math.PI;
       const dBody = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.35, 1.3), gingerWallMat);
       dorm.add(dBody);
@@ -832,57 +803,51 @@ export function createGingerbreadMansion(
       const dPane = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.86, 0.08), sugarGlassMat);
       dPane.position.set(0, 0.02, 0.66);
       dorm.add(dPane);
-      group.add(dorm);
+      roofAssembly.add(dorm);
     }
 
-    // 8. VICTORIAN OCTAGONAL CORNER TURRET TOWER (North-East Corner!)
+    // Chimney + marshmallow puffs mounted on roofAssembly
+    const chim = new THREE.Mesh(new THREE.BoxGeometry(1.05, 2.25, 1.05), gingerWallMat);
+    chim.position.set(-2.3, 2.55, -1.35);
+    chim.castShadow = true;
+    roofAssembly.add(chim);
+
+    const chimCap = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.24, 1.25), frostingMat);
+    chimCap.position.set(-2.3, 3.72, -1.35);
+    roofAssembly.add(chimCap);
+
+    addFrostingGlob(-2.3, 4.12, -1.35, 0.3, 'roof', false, roofAssembly, true);
+    addFrostingGlob(-2.05, 4.55, -1.48, 0.24, 'roof', false, roofAssembly, true);
+
+    // 8. VICTORIAN OCTAGONAL TURRET TOWER + ARTICULATED COLLAPSIBLE SPIRE
     const tx = gw / 2 - 0.35;
     const tz = -gd / 2 + 0.35;
     const turretH = gh + uh + 1.35;
-    const turretBody = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.22, 1.28, turretH, 8),
-      gingerWallMat
-    );
+    const turretBody = new THREE.Mesh(new THREE.CylinderGeometry(1.22, 1.28, turretH, 8), gingerWallMat);
     turretBody.position.set(tx, floorY + turretH / 2, tz);
     turretBody.castShadow = true;
     turretBody.receiveShadow = true;
     group.add(turretBody);
 
-    const turretTrim = new THREE.Mesh(
-      new THREE.TorusGeometry(1.28, 0.14, 8, 16),
-      frostingMat
-    );
+    turretSpireAssembly = new THREE.Group();
+    turretSpireAssembly.name = 'TurretSpireCollapseAssembly';
+    turretBasePos.set(tx, floorY + turretH, tz);
+    turretSpireAssembly.position.copy(turretBasePos);
+    group.add(turretSpireAssembly);
+
+    const turretTrim = new THREE.Mesh(new THREE.TorusGeometry(1.28, 0.14, 8, 16), frostingMat);
     turretTrim.rotation.x = Math.PI / 2;
-    turretTrim.position.set(tx, floorY + turretH - 0.05, tz);
-    group.add(turretTrim);
+    turretTrim.position.set(0, -0.05, 0);
+    turretSpireAssembly.add(turretTrim);
 
-    const turretSpire = new THREE.Mesh(
-      new THREE.ConeGeometry(1.48, 2.75, 8),
-      frostingMat
-    );
-    turretSpire.position.set(tx, floorY + turretH + 1.32, tz);
+    const turretSpire = new THREE.Mesh(new THREE.ConeGeometry(1.48, 2.75, 8), frostingMat);
+    turretSpire.position.set(0, 1.32, 0);
     turretSpire.castShadow = true;
-    group.add(turretSpire);
+    turretSpireAssembly.add(turretSpire);
 
-    // Ruby Gumdrop Finial atop Turret Spire (total apex ~14.95 -> ~11.35 inches mansion height!)
-    addGumdrop(tx, floorY + turretH + 2.66, tz, 'roof', 0, 1.35);
+    addGumdrop(0, 2.66, 0, 'roof', 0, 1.35, turretSpireAssembly, true);
 
-    // 9. GINGERBREAD CHIMNEY + MARSHMALLOW SMOKE PUFFS (North-West Roof)
-    const chim = new THREE.Mesh(new THREE.BoxGeometry(1.05, 2.25, 1.05), gingerWallMat);
-    chim.position.set(-2.3, roofBaseY + 2.55, -1.35);
-    chim.castShadow = true;
-    group.add(chim);
-
-    const chimCap = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.24, 1.25), frostingMat);
-    chimCap.position.set(-2.3, roofBaseY + 3.72, -1.35);
-    group.add(chimCap);
-
-    // Fluffy marshmallow frosting puffs rising from chimney
-    addFrostingGlob(-2.3, roofBaseY + 4.12, -1.35, 0.3, 'roof');
-    addFrostingGlob(-2.05, roofBaseY + 4.55, -1.48, 0.24, 'roof');
-
-    // 10. RICH BRAND-STYLE CANDY DECORATION PASS (~120+ individually edible pieces!)
-    // A. Foundation border Gumdrops & M&Ms along all 4 sides (easy early forage!)
+    // 9. BRAND-STYLE CANDY DECORATIONS
     for (let i = -3; i <= 3; i++) {
       if (Math.abs(i) > 0) {
         addGumdrop(i * 1.28, Y0 + 0.22, gd / 2 + 0.28, 'terrace', i + 5, 0.92);
@@ -896,7 +861,6 @@ export function createGingerbreadMansion(
       }
     }
 
-    // B. Brand-style M&M rows lining front, back, left & right walls!
     let cIdx = 0;
     for (let x = -3.7; x <= 3.75; x += 0.92) {
       if (Math.abs(x) < 1.1) continue;
@@ -911,40 +875,32 @@ export function createGingerbreadMansion(
       addMM(gw / 2 + 0.19, floorY + 3.15, z, new THREE.Vector3(1, 0, 0), 'wall', cIdx++);
     }
 
-    // Second-floor M&M accents along walls
     for (let x = -3.2; x <= 3.25; x += 1.06) {
       if (Math.abs(x) < 1.0) continue;
       addMM(x, uBaseY + 2.75, ud / 2 + 0.19, new THREE.Vector3(0, 0, 1), 'wall', cIdx++);
       addMM(x, uBaseY + 2.75, -ud / 2 - 0.19, new THREE.Vector3(0, 0, -1), 'wall', cIdx++);
     }
 
-    // C. Swirled Peppermint Wheels along eaves, gables, and turret
     for (let x = -3.8; x <= 3.85; x += 1.52) {
       addPeppermint(x, floor2Y + 0.1, gd / 2 + 0.28, new THREE.Vector3(0, 0, 1), 'wall', (cIdx++ % 2) === 0, 0.92);
       addPeppermint(x, floor2Y + 0.1, -gd / 2 - 0.28, new THREE.Vector3(0, 0, -1), 'wall', (cIdx++ % 2) === 0, 0.92);
     }
-    // Gable apex giant peppermint wheels (West & East)
-    addPeppermint(-uw / 2 - 0.2, roofBaseY + 1.85, 0, new THREE.Vector3(-1, 0, 0), 'wall', false, 1.45);
-    addPeppermint(uw / 2 + 0.2, roofBaseY + 1.85, 0, new THREE.Vector3(1, 0, 0), 'wall', true, 1.45);
+    addPeppermint(-uw / 2 - 0.2, 1.85, 0, new THREE.Vector3(-1, 0, 0), 'wall', false, 1.45, roofAssembly, true);
+    addPeppermint(uw / 2 + 0.2, 1.85, 0, new THREE.Vector3(1, 0, 0), 'wall', true, 1.45, roofAssembly, true);
 
-    // D. Roof Slope Candy Studding (M&Ms + Gumdrop Ridge Crown + Frosting Icicles!)
+    // Roof candies parented to roofAssembly so they tumble down with the roof!
     for (let x = -3.6; x <= 3.65; x += 1.2) {
-      // Gumdrops crowning the iced roof ridge
-      addGumdrop(x, roofBaseY + roofH + 0.26, 0, 'roof', cIdx++, 1.05);
-
-      // M&Ms studded across South & North pitched roof slopes
+      addGumdrop(x, roofH + 0.26, 0, 'roof', cIdx++, 1.05, roofAssembly, true);
       for (const sz of [-1, 1]) {
         const slopeNorm = new THREE.Vector3(0, Math.cos(slopeAngle), sz * Math.sin(slopeAngle));
-        addMM(x, roofBaseY + roofH * 0.64 + 0.15, sz * (roofHalfSpan * 0.36), slopeNorm, 'roof', cIdx++, 1.12);
+        addMM(x, roofH * 0.64 + 0.15, sz * (roofHalfSpan * 0.36), slopeNorm, 'roof', cIdx++, 1.12, roofAssembly, true);
         if (Math.abs(x) > 1.0) {
-          addMM(x, roofBaseY + roofH * 0.26 + 0.16, sz * (roofHalfSpan * 0.74), slopeNorm, 'roof', cIdx++, 1.12);
+          addMM(x, roofH * 0.26 + 0.16, sz * (roofHalfSpan * 0.74), slopeNorm, 'roof', cIdx++, 1.12, roofAssembly, true);
         }
-        // Piped royal icing icicle drips hanging along roof eaves
-        addFrostingGlob(x, roofBaseY - 0.08, sz * (roofHalfSpan + 0.04), 0.22, 'roof', true);
+        addFrostingGlob(x, -0.08, sz * (roofHalfSpan + 0.04), 0.22, 'roof', true, roofAssembly, true);
       }
     }
 
-    // E. Lawn Garden Stepping Stones (Gumdrops & scattered M&M trail leading from all 4 colony sides!)
     for (const [gx, gz] of [
       [-0.75, 4.95], [0.75, 4.95], [0.0, 5.25],
       [-0.85, -4.85], [0.85, -4.85],
@@ -954,7 +910,6 @@ export function createGingerbreadMansion(
       addMM(gx, Y0 + 0.09, gz, new THREE.Vector3(0, 1, 0), 'terrace', cIdx++, 1.15);
     }
 
-    // Update world matrices once so every edible worldPos is exact
     group.updateMatrixWorld(true);
     for (const e of edibles) {
       e.mesh.getWorldPosition(e.worldPos);
@@ -962,6 +917,151 @@ export function createGingerbreadMansion(
   }
 
   buildMansionGeometry();
+
+  function getStructuralIntegrity(): number {
+    let cur = 0;
+    let max = 0;
+    for (const e of edibles) {
+      if (!e.structural) continue;
+      cur += e.health;
+      max += e.maxHealth;
+    }
+    return max > 0 ? cur / max : 1;
+  }
+
+  function syncCollapsedEdiblePositions(): void {
+    group.updateMatrixWorld(true);
+    for (const e of edibles) {
+      if (e.attachedToCollapse && !e.destroyed) {
+        e.mesh.getWorldPosition(e.worldPos);
+      }
+    }
+  }
+
+  function updateCollapsePhysics(
+    dt: number,
+    onDebrisBurst?: DebrisBurstCallback,
+    onCollapseSound?: () => void
+  ): void {
+    const structRatio = getStructuralIntegrity();
+    const stepDt = Math.min(dt, 0.05);
+
+    // Stage 1: Progressive structural sag as walls weaken below 78%
+    if (structRatio < 0.78 && collapseStage === 'intact') {
+      collapseStage = 'sagging';
+    }
+
+    if (collapseStage === 'sagging' && !roofFall.active) {
+      const sagFactor = Math.min(1, (0.78 - structRatio) / 0.45);
+      roofAssembly.position.y = roofBasePos.y - sagFactor * 0.34;
+      roofAssembly.rotation.z = sagFactor * 0.095;
+      roofAssembly.rotation.x = -sagFactor * 0.045;
+      turretSpireAssembly.rotation.z = -sagFactor * 0.16;
+
+      creakTimer += stepDt;
+      if (creakTimer > 1.8 && onDebrisBurst) {
+        creakTimer = 0;
+        onDebrisBurst(
+          new THREE.Vector3((Math.random() - 0.5) * 6, roofBasePos.y, (Math.random() - 0.5) * 5),
+          0xfff6e8,
+          4
+        );
+      }
+      syncCollapsedEdiblePositions();
+    }
+
+    // Stage 2: Turret Spire snaps and tumbles down onto the North-East terrace!
+    if (structRatio < 0.56 && !turretFall.active && !turretFall.settled) {
+      turretFall.active = true;
+      turretFall.vel.set(1.55, 0.65, -1.25);
+      turretFall.rotVel.set(-1.3, 0.5, -2.4);
+      collapseStage = 'turret_fallen';
+      onCollapseSound?.();
+      if (onDebrisBurst) {
+        onDebrisBurst(turretSpireAssembly.position.clone(), 0xfff6e8, 18);
+        onDebrisBurst(turretSpireAssembly.position.clone(), 0xb86d2e, 12);
+      }
+    }
+
+    // Stage 3: Grand Gable Roof caves in onto the upper story!
+    if (structRatio < 0.34 && !roofFall.active && !roofFall.settled) {
+      roofFall.active = true;
+      roofFall.vel.set(0.55, -0.4, 0.42);
+      roofFall.rotVel.set(0.38, 0.08, -0.52);
+      collapseStage = 'collapsed';
+      onCollapseSound?.();
+      if (onDebrisBurst) {
+        onDebrisBurst(roofAssembly.position.clone().add(new THREE.Vector3(0, 1.2, 0)), 0x5a3018, 24);
+        onDebrisBurst(roofAssembly.position.clone().add(new THREE.Vector3(0, 1.6, 0)), 0xfff6e8, 22);
+      }
+    }
+
+    // Integrate Turret Spire rigid-body fall & bounce
+    if (turretFall.active && !turretFall.settled) {
+      turretFall.vel.y -= 14.5 * stepDt;
+      turretSpireAssembly.position.addScaledVector(turretFall.vel, stepDt);
+      turretSpireAssembly.rotation.x += turretFall.rotVel.x * stepDt;
+      turretSpireAssembly.rotation.y += turretFall.rotVel.y * stepDt;
+      turretSpireAssembly.rotation.z += turretFall.rotVel.z * stepDt;
+
+      // Keep fallen spire cleanly within the 12x12 glass terrace edge
+      turretSpireAssembly.position.x = THREE.MathUtils.clamp(turretSpireAssembly.position.x, -5.0, 5.0);
+      turretSpireAssembly.position.z = THREE.MathUtils.clamp(turretSpireAssembly.position.z, -5.0, 5.0);
+
+      if (turretSpireAssembly.position.y <= turretFall.floorY) {
+        turretSpireAssembly.position.y = turretFall.floorY;
+        turretFall.bounces++;
+        if (turretFall.bounces === 1) {
+          onDebrisBurst?.(turretSpireAssembly.position.clone(), 0xfff6e8, 16);
+          turretFall.vel.y *= -0.28;
+          turretFall.vel.x *= 0.4;
+          turretFall.vel.z *= 0.4;
+          turretFall.rotVel.multiplyScalar(0.35);
+        } else {
+          turretFall.vel.set(0, 0, 0);
+          turretFall.rotVel.set(0, 0, 0);
+          turretFall.settled = true;
+          turretFall.active = false;
+        }
+      }
+      syncCollapsedEdiblePositions();
+    }
+
+    // Integrate Gable Roof cave-in & settle
+    if (roofFall.active && !roofFall.settled) {
+      roofFall.vel.y -= 11.5 * stepDt;
+      roofAssembly.position.addScaledVector(roofFall.vel, stepDt);
+      roofAssembly.rotation.x = THREE.MathUtils.clamp(roofAssembly.rotation.x + roofFall.rotVel.x * stepDt, -0.45, 0.45);
+      roofAssembly.rotation.z = THREE.MathUtils.clamp(roofAssembly.rotation.z + roofFall.rotVel.z * stepDt, -0.42, 0.42);
+
+      if (roofAssembly.position.y <= roofFall.floorY) {
+        roofAssembly.position.y = roofFall.floorY;
+        roofFall.bounces++;
+        if (roofFall.bounces === 1) {
+          onDebrisBurst?.(roofAssembly.position.clone(), 0xb86d2e, 26);
+          roofFall.vel.y *= -0.2;
+          roofFall.vel.x *= 0.25;
+          roofFall.vel.z *= 0.25;
+          roofFall.rotVel.multiplyScalar(0.25);
+        } else {
+          roofFall.vel.set(0, 0, 0);
+          roofFall.rotVel.set(0, 0, 0);
+          roofFall.settled = true;
+          roofFall.active = false;
+        }
+      }
+      syncCollapsedEdiblePositions();
+    }
+  }
+
+  function triggerCollapseDemo(): void {
+    // Erode structural panels cleanly across thresholds so the full collapse plays dramatically!
+    for (const e of edibles) {
+      if (e.structural && !e.destroyed) {
+        damageEdible(e, e.maxHealth * 0.72);
+      }
+    }
+  }
 
   function setInteriorXray(enabled: boolean): void {
     for (const mat of xrayMaterials) {
@@ -978,7 +1078,6 @@ export function createGingerbreadMansion(
     const ratio = target.health / target.maxHealth;
 
     if (target.structural) {
-      // Structural panels visibly thin/erode from bottom-up / shrink subtly while keeping mansion readable
       const s = 0.58 + ratio * 0.42;
       target.mesh.scale.set(
         target.baseScale.x * (0.85 + ratio * 0.15),
@@ -993,7 +1092,6 @@ export function createGingerbreadMansion(
       return false;
     }
 
-    // Non-structural candies & frosting visibly shrink/erode as ants chew them down!
     const s = 0.25 + ratio * 0.75;
     target.mesh.scale.copy(target.baseScale).multiplyScalar(s);
 
@@ -1074,6 +1172,10 @@ export function createGingerbreadMansion(
     setInteriorXray,
     damageEdible,
     spawnDroppedTreat,
+    updateCollapsePhysics,
+    triggerCollapseDemo,
+    getCollapseStage: () => collapseStage,
+    getStructuralIntegrity,
     getRemainingIntegrity,
     getActiveEdibleCount,
     rebuild: buildMansionGeometry,
