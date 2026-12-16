@@ -11,10 +11,11 @@ export interface RemoteEventHandlers {
   onRemoteTreatDrop?: (pos: THREE.Vector3) => void;
 }
 
+const DEFAULT_WORKER_URL = 'https://ant-colony-gingerbread-mansion-sim.maxinfeld-artshow.workers.dev';
+
 /**
- * Connects to the Cloudflare Worker + Durable Objects WebSocket when a Worker URL is configured
- * (via VITE_WORKER_URL or ?worker=https://...). On static GitHub Pages without a worker URL,
- * stays cleanly in zero-error local-first mode.
+ * Connects to the live Cloudflare Worker + Vectorize + Durable Objects backend.
+ * Supports override via ?worker=https://... or ?worker=local (for offline-only mode).
  */
 export class CloudflareSyncClient {
   private ws: WebSocket | null = null;
@@ -37,6 +38,9 @@ export class CloudflareSyncClient {
   resolveConfiguredWorkerUrl(): string | null {
     const params = new URLSearchParams(window.location.search);
     const paramUrl = params.get('worker');
+    if (paramUrl === 'local' || paramUrl === 'off') {
+      return null;
+    }
     if (paramUrl && /^https?:\/\//i.test(paramUrl)) {
       return paramUrl.replace(/\/$/, '');
     }
@@ -44,7 +48,10 @@ export class CloudflareSyncClient {
     if (envUrl && /^https?:\/\//i.test(envUrl)) {
       return envUrl.replace(/\/$/, '');
     }
-    return null;
+    if (window.location.hostname.endsWith('.workers.dev')) {
+      return window.location.origin;
+    }
+    return DEFAULT_WORKER_URL;
   }
 
   async init(): Promise<SyncStatus> {

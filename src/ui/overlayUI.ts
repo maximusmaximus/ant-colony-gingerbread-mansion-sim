@@ -571,8 +571,10 @@ export class OverlayUI {
       const vs = snap.vectorStats;
       const syncLabel =
         snap.syncStatus.mode === 'cloudflare' && snap.syncStatus.connected
-          ? `Cloudflare Worker (${snap.syncStatus.viewers} online)`
-          : 'Local 64-Dim Cosine Engine (Static Ready)';
+          ? `Cloudflare Worker Live (${snap.syncStatus.viewers} online · ${vs.remoteSyncedBatches} Vectorize batches)`
+          : snap.syncStatus.mode === 'cloudflare'
+          ? `Cloudflare Vectorize Live (${vs.remoteSyncedBatches} batches synced)`
+          : 'Local 64-Dim Cosine Engine (Offline Ready)';
       this.vectorKvContainer.innerHTML = `
         <div class="kv-item"><span>Vectors Indexed (64-dim)</span><strong>${vs.totalVectors.toLocaleString()}</strong></div>
         <div class="kv-item"><span>Nearest-Neighbor Queries</span><strong>${vs.queriesTotal.toLocaleString()}</strong></div>
